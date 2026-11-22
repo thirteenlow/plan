@@ -10,7 +10,7 @@ import { getIdentity } from './identity';
 import { syncReminders } from '@/notifications/reminders';
 import { deepEqual, mergeBudgets, type SharedBudget, sharedPart, withPersonal } from './merge';
 import { importPayments } from './inbox';
-import { pullPersonal, resetPersonal, schedulePersonalPush } from './personal';
+import { flushPersonal, pullPersonal, resetPersonal, schedulePersonalPush } from './personal';
 import { getSupabase } from './supabase';
 
 /*
@@ -112,6 +112,7 @@ export function startSync() {
   interval = setInterval(() => void pullAll(), 60_000);
   appStateSub = AppState.addEventListener('change', (s) => {
     if (s === 'active') void pullAll();
+    else flushPersonal();
   });
   void pullAll();
 }

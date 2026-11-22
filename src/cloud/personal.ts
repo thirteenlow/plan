@@ -80,8 +80,10 @@ export async function pullPersonal() {
     // After that, whichever side changed since the last read wins; if both did, this device's.
     let pick = theirs ?? mine;
     if (theirs && known && !deepEqual(choices(mine), choices(known[remoteId] ?? {}))) pick = mine;
-    // A budget that just downloaded counts as opened "now" here, so on the first read the account's time wins.
-    const openedAt = first && theirs?.openedAt ? theirs.openedAt : later(mine.openedAt, theirs?.openedAt);
+    // When it was last opened, on this device or another: the later one. (A budget that just downloaded hasn't been
+    // opened here, so the account's time stands; one opened here since then, even if that never reached the
+    // account, wins over it.)
+    const openedAt = later(mine.openedAt, theirs?.openedAt);
     merged[remoteId] = { ...choices(pick), ...(openedAt ? { openedAt } : {}) };
   }
 
@@ -95,7 +97,7 @@ export async function pullPersonal() {
     updates[id] = { ...b, lastOpenedAt: want.openedAt ?? b.lastOpenedAt, settings: { ...b.settings, ownerName: want.ownerName, pet: want.pet, reminders: want.reminders } };
   }
   if (Object.keys(updates).length) useStore.setState((st) => ({ budgets: { ...st.budgets, ...updates } }));
-  // Just signed in: open the budget used most recently on any device.
+  // First read since the app started: open the budget used most recently on any device, this one included.
   if (first) openLastUsed();
 
   known = remote;
@@ -104,12 +106,12 @@ export async function pullPersonal() {
 }
 
 function openLastUsed() {
-  const { budgets, sync, activeBudgetId, switchBudget } = useStore.getState();
-  const last = Object.keys(sync)
-    .map((id) => budgets[id])
-    .filter(Boolean)
-    .sort((a, b) => (a.lastOpenedAt < b.lastOpenedAt ? 1 : -1))[0];
-  if (last && last.id !== activeBudgetId) switchBudget(last.id);
+  const { budgets, activeBudgetId, switchBudget } = useStore.getState();
+  // Every budget on the device (one that only lives here counts too), most recently opened first.
+  const last = Object.values(budgets).sort((a, b) => (a.lastOpenedAt < b.lastOpenedAt ? 1 : -1))[0];
+  const active = activeBudgetId ? budgets[activeBudgetId] : undefined;
+  // Only for one opened later than the open budget (a tie, or nothing newer, keeps what's open).
+  if (last && last.id !== activeBudgetId && (!active || last.lastOpenedAt > active.lastOpenedAt)) switchBudget(last.id);
 }
 
 async function save(blob: Blob) {
@@ -133,6 +135,15 @@ export function schedulePersonalPush() {
     const blob = compact({ ...known, ...localBlob() });
     if (!deepEqual(blob, known)) void save(blob).catch((e) => console.warn('[personal settings]', e));
   }, 1500);
+}
+
+/** Leaving the app: sends a waiting change now rather than in a moment, when the app may no longer be running. */
+export function flushPersonal() {
+  if (!timer || known === null) return;
+  clearTimeout(timer);
+  timer = null;
+  const blob = compact({ ...known, ...localBlob() });
+  if (!deepEqual(blob, known)) void save(blob).catch((e) => console.warn('[personal settings]', e));
 }
 
 /** Signing out: forget what was read, so the next account starts from its own copy. */

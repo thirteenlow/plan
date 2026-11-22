@@ -16,7 +16,8 @@ export function sharedPart(b: BudgetData): SharedBudget {
 export function withPersonal(shared: SharedBudget, local: BudgetData | undefined): BudgetData {
   return {
     ...shared,
-    lastOpenedAt: local?.lastOpenedAt ?? new Date().toISOString(),
+    // Just downloaded: not opened on this device yet (when it was opened elsewhere comes with personal settings).
+    lastOpenedAt: local?.lastOpenedAt ?? '',
     settings: {
       ...shared.settings,
       ownerName: local?.settings.ownerName,
