@@ -25,6 +25,8 @@ export interface Account {
   note?: string;
   lastReconciledAt?: ISODate;
   sort: number;
+  /** Credit cards and lines of credit: the limit, so available credit (limit − owed) can be shown and entered */
+  creditLimit?: Milli;
 }
 
 export type ClearedStatus = 'uncleared' | 'cleared' | 'reconciled';

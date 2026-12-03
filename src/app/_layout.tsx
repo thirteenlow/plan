@@ -98,6 +98,8 @@ export default function RootLayout() {
           <Stack.Screen name="notifications" options={modal} />
           <Stack.Screen name="move-money" options={modal} />
           <Stack.Screen name="reconcile/[id]" options={modal} />
+          <Stack.Screen name="balances" options={modal} />
+          <Stack.Screen name="fresh-start" options={modal} />
         </Stack>
         <DialogHost />
       </ThemeProvider>

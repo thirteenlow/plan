@@ -72,6 +72,8 @@ export default function SettingsScreen() {
             useUi.getState().setSpendingFilter('unapproved');
             router.navigate('/spending');
           }} />
+        <Item icon="speedometer-outline" label="Fix balances" value="Match your bank" onPress={() => router.push('/balances')} />
+        <Item icon="refresh-outline" label="Fresh start" value="Keep setup, start over" onPress={() => router.push('/fresh-start')} />
       </Group>
 
       <Group title="Account & sync">

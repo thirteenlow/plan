@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { nextOccurrence } from '@/engine/scheduled';
 import { batchedStorage } from './batchedStorage';
-import { setActiveDateFormat, setActiveMonthStarts, today, validMonthStarts } from '@/utils/date';
+import { addMonths, currentMonth, setActiveDateFormat, setActiveMonthStarts, shortDate, startDayFor, today, validMonthStarts } from '@/utils/date';
 import { ACCOUNT_TYPE_INFO, isCreditType } from '@/utils/icons';
 import { uid } from '@/utils/id';
 import { CURRENCIES, DEFAULT_CURRENCY, NUMBER_FORMATS, setActiveCurrency } from '@/utils/money';
@@ -70,7 +70,7 @@ interface AppState {
   // accounts
   addAccount: (input: { name: string; type: AccountType; balance: Milli; date: ISODate; note?: string }) => string;
   /** Changing `type` across kinds (cash, credit, tracking) also updates the account's history to match. */
-  updateAccount: (id: string, patch: Partial<Pick<Account, 'name' | 'note' | 'type'>>) => void;
+  updateAccount: (id: string, patch: Partial<Pick<Account, 'name' | 'note' | 'type' | 'creditLimit'>>) => void;
   /** Sets the working balance by adding an adjustment transaction for the difference. */
   adjustBalance: (id: string, working: Milli) => void;
   setAccountClosed: (id: string, closed: boolean) => void;
@@ -123,6 +123,12 @@ interface AppState {
   // data
   /** Adds a budget from a file as a new budget (never overwrites). `name` replaces "<name> (imported)". */
   importBudget: (data: unknown, name?: string) => boolean;
+  /**
+   * Fresh start: the open budget is kept as it is, renamed "<name> (until <date>)", and a new budget with its setup
+   * (accounts, categories, targets, payees, scheduled transactions, settings) but no history takes over, each open
+   * account starting today at the balance given (debts negative). Returns the new budget's id.
+   */
+  freshStart: (balances: Record<string, Milli>) => string | null;
 }
 
 const sortNext = (items: { sort: number }[]) => items.reduce((m, i) => Math.max(m, i.sort), -1) + 1;
@@ -425,6 +431,12 @@ export const useStore = create<AppState>()(
             }
             if (patch.note !== undefined) a.note = sanitizeText(patch.note, LIMITS.note, true) || undefined;
             if (patch.type && ACCOUNT_TYPE_INFO[patch.type] && patch.type !== a.type) changeAccountType(b, a, patch.type);
+            if ('creditLimit' in patch) {
+              const limit = patch.creditLimit;
+              if (isSafeAmount(limit) && limit > 0) a.creditLimit = limit;
+              else delete a.creditLimit;
+            }
+            if (!isCreditType(a.type)) delete a.creditLimit;
             const pc = b.categories.find((c) => c.linkedAccountId === id);
             if (pc) pc.name = a.name;
           }),
@@ -781,6 +793,64 @@ export const useStore = create<AppState>()(
             }
           });
           return created;
+        },
+
+        freshStart: (balances) => {
+          const { activeBudgetId, budgets } = get();
+          const old = activeBudgetId ? budgets[activeBudgetId] : undefined;
+          if (!old || !Object.values(balances).every(isSafeAmount)) return null;
+          const now = today();
+          const thisMonth = currentMonth();
+          // Months keep starting on the same day (from pay day, or the 1st).
+          const day = startDayFor(addMonths(thisMonth, 1));
+          const until = ` (until ${shortDate(now)})`;
+          const id = uid('b');
+          const fresh = produce(old, (b) => {
+            b.id = id;
+            b.createdAt = now;
+            b.lastOpenedAt = new Date().toISOString();
+            b.settings.monthStarts = day > 1 ? [{ from: '1970-01', day }] : undefined;
+            // Closed accounts stay behind in the old budget, with anything scheduled for them.
+            const closed = new Set(b.accounts.filter((a) => a.closed).map((a) => a.id));
+            b.accounts = b.accounts.filter((a) => !closed.has(a.id));
+            for (const a of b.accounts) delete a.lastReconciledAt;
+            b.categories = b.categories.filter((c) => !c.linkedAccountId || !closed.has(c.linkedAccountId));
+            b.scheduled = b.scheduled.filter((s) => !closed.has(s.accountId) && !(s.transferAccountId && closed.has(s.transferAccountId)));
+            // Targets start over from this month.
+            for (const c of b.categories) {
+              if (!c.target) continue;
+              c.target.createdMonth = thisMonth;
+              delete c.target.snoozedMonth;
+            }
+            b.assigned = {};
+            b.transactions = [];
+            const starting = ensurePayee(b, 'Starting Balance');
+            for (const a of b.accounts) {
+              const info = ACCOUNT_TYPE_INFO[a.type];
+              b.transactions.push({
+                id: uid('t'),
+                accountId: a.id,
+                date: now,
+                amount: balances[a.id] ?? 0,
+                payeeId: starting,
+                // Cash: money to plan (Ready to Assign). Cards: debt for the payment category. Tracking: none.
+                categoryId: info.onBudget && !info.credit ? RTA : null,
+                cleared: 'cleared',
+                approved: true,
+                isStartingBalance: true,
+              });
+            }
+          });
+          set((s) => ({
+            budgets: {
+              ...s.budgets,
+              [old.id]: { ...s.budgets[old.id], name: `${old.name.slice(0, LIMITS.budgetName - until.length).trim()}${until}` },
+              [id]: fresh,
+            },
+            activeBudgetId: id,
+          }));
+          activateFormats(fresh.settings);
+          return id;
         },
 
         importBudget: (data, name) => {

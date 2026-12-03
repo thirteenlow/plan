@@ -42,9 +42,10 @@ export default function AccountEditScreen() {
   const [negative, setNegative] = useState(startWorking < 0);
   const [date, setDate] = useState(today());
   const [note, setNote] = useState(existing?.note ?? '');
+  const [limit, setLimit] = useState(existing?.creditLimit ? milliToInput(existing.creditLimit) : '');
   const [typePicker, setTypePicker] = useState(false);
   const [cal, setCal] = useState(false);
-  const [errors, setErrors] = useState<{ name?: string | null; balance?: string | null }>({});
+  const [errors, setErrors] = useState<{ name?: string | null; balance?: string | null; limit?: string | null }>({});
 
   const info = ACCOUNT_TYPE_INFO[type];
 
@@ -52,8 +53,12 @@ export default function AccountEditScreen() {
     const nameError = validateName(name, { label: 'Account name', max: LIMITS.accountName, existing: data.accounts.map((a) => a.name), current: existing?.name });
     const v = parseMoney(balance || '0');
     const balanceError = validateAmount(v, { label: 'Balance', allowZero: true, allowNegative: !info.debt && !existing });
-    setErrors({ name: nameError, balance: balanceError });
-    if (nameError || balanceError) return;
+    // Cards: the credit limit (optional), so available credit can be shown.
+    const limitValue = info.credit && limit.trim() ? parseMoney(limit) : undefined;
+    const limitError = limitValue === null || (limitValue !== undefined && limitValue < 0) ? 'Check the credit limit.' : null;
+    setErrors({ name: nameError, balance: balanceError, limit: limitError });
+    if (nameError || balanceError || limitError) return;
+    const creditLimit = limitValue || undefined;
     if (existing) {
       if (!sameAccountKind(existing.type, type)) {
         const to = ACCOUNT_TYPE_INFO[type];
@@ -64,7 +69,7 @@ export default function AccountEditScreen() {
             : 'Its balance will count as money in your budget (Ready to Assign).';
         if (!(await confirm(`Change to ${to.label}?`, effect, 'Change type'))) return;
       }
-      updateAccount(existing.id, { name, note, type });
+      updateAccount(existing.id, { name, note, type, creditLimit });
       const target = (negative ? -1 : 1) * Math.abs(v!);
       if (target !== startWorking) adjustBalance(existing.id, target);
       haptic('success');
@@ -75,6 +80,7 @@ export default function AccountEditScreen() {
     haptic('success');
     const newId = addAccount({ name, type, balance: info.debt ? -Math.abs(v!) : v!, date, note });
     if (!newId) return notify('Couldn’t add account', 'Please check the details and try again.');
+    if (creditLimit) updateAccount(newId, { creditLimit });
     router.replace({ pathname: '/account/[id]', params: { id: newId } });
   };
 
@@ -192,6 +198,25 @@ export default function AccountEditScreen() {
                 : 'Counts toward net worth, not your budget.'}
             </Txt>
           </>
+        )}
+        {info.credit && (
+          <View>
+            <TextField
+              label="Credit limit (optional)"
+              icon="card-outline"
+              value={limit}
+              onChangeText={setLimit}
+              filter={(t) => filterAmountTyping(t, getActiveCurrency())}
+              maxLength={LIMITS.amountChars}
+              error={errors.limit}
+              keyboardType="decimal-pad"
+              placeholder={formatNumber(0)}
+              calculator
+            />
+            <Txt variant="caption" tone="muted" style={{ marginTop: 6, marginHorizontal: 4 }}>
+              Shows your available credit, like your bank’s app.
+            </Txt>
+          </View>
         )}
         <TextField label="Note" icon="document-text-outline" value={note} onChangeText={setNote} maxLength={LIMITS.note} multiline placeholder="Optional" />
       </View>

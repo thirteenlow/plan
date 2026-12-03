@@ -51,7 +51,11 @@ export default function AccountsScreen() {
       right={
         <HeaderPill>
           <IconButton icon="add" label="Add account" tone="plain" size={36} onPress={() => router.push('/account-edit')} />
-          <TabMenu plain title="Accounts" actions={[{ label: 'Add account', icon: 'add-circle-outline', onPress: () => router.push('/account-edit') }]} />
+          <TabMenu plain title="Accounts" actions={[
+              { label: 'Add account', icon: 'add-circle-outline', onPress: () => router.push('/account-edit') },
+              { label: 'Fix balances', icon: 'speedometer-outline', hint: 'Match every account to your bank', onPress: () => router.push('/balances') },
+              { label: 'Fresh start', icon: 'refresh-outline', hint: 'Keep your setup, start the numbers over', onPress: () => router.push('/fresh-start') },
+            ]} />
         </HeaderPill>
       }
       tabBarPadding
@@ -149,7 +153,12 @@ function AccountRow({ account, balance, cleared }: { account: Account; balance: 
           {account.name}
         </Txt>
         <Txt variant="caption" tone="muted" numberOfLines={1}>
-          {account.lastReconciledAt ? `Reconciled ${shortDate(account.lastReconciledAt)}` : `Cleared ${formatMoney(cleared)}`}
+          {/* Cards with a limit: available credit, as banking apps show it. */}
+          {account.creditLimit && isCreditType(account.type)
+            ? `${formatMoney(account.creditLimit + balance)} available of ${formatMoney(account.creditLimit)}`
+            : account.lastReconciledAt
+              ? `Reconciled ${shortDate(account.lastReconciledAt)}`
+              : `Cleared ${formatMoney(cleared)}`}
         </Txt>
       </View>
       <Txt variant="strong" tone={balance < 0 ? 'danger' : balance > 0 ? 'positive' : 'muted'} style={{ fontVariant: ['tabular-nums'] }}>
