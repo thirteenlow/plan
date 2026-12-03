@@ -128,7 +128,7 @@ interface AppState {
    * (accounts, categories, targets, payees, scheduled transactions, settings) but no history takes over, each open
    * account starting today at the balance given (debts negative). Returns the new budget's id.
    */
-  freshStart: (balances: Record<string, Milli>) => string | null;
+  freshStart: (balances: Record<string, Milli>, opts?: { coverCards?: boolean }) => string | null;
 }
 
 const sortNext = (items: { sort: number }[]) => items.reduce((m, i) => Math.max(m, i.sort), -1) + 1;
@@ -795,7 +795,7 @@ export const useStore = create<AppState>()(
           return created;
         },
 
-        freshStart: (balances) => {
+        freshStart: (balances, opts) => {
           const { activeBudgetId, budgets } = get();
           const old = activeBudgetId ? budgets[activeBudgetId] : undefined;
           if (!old || !Object.values(balances).every(isSafeAmount)) return null;
@@ -823,6 +823,14 @@ export const useStore = create<AppState>()(
               delete c.target.snoozedMonth;
             }
             b.assigned = {};
+            // Cards' debt set aside from the cash, so each payment category matches its card from the start.
+            if (opts?.coverCards) {
+              for (const a of b.accounts) {
+                const owed = -(balances[a.id] ?? 0);
+                const pay = b.categories.find((c) => c.linkedAccountId === a.id);
+                if (isCreditType(a.type) && pay && owed > 0) (b.assigned[thisMonth] ??= {})[pay.id] = owed;
+              }
+            }
             b.transactions = [];
             const starting = ensurePayee(b, 'Starting Balance');
             for (const a of b.accounts) {

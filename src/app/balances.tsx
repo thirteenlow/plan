@@ -6,6 +6,7 @@ import { BalanceList, useBalanceList, type BalanceRow } from '@/components/Balan
 import { Screen } from '@/components/Screen';
 import { Button, Card, EmptyState, haptic, Row, Tap, Txt } from '@/components/ui';
 import { AWAY_DAYS, lastCheckIn } from '@/engine/accounts';
+import { categoryMonth } from '@/engine/budget';
 import { useMonthBudget } from '@/hooks/useBudget';
 import { useActiveBudget, useStore } from '@/store/store';
 import { RADIUS, useTheme } from '@/theme';
@@ -31,7 +32,7 @@ export default function BalancesScreen() {
   const { colors } = useTheme();
   const list = useBalanceList();
   const mb = useMonthBudget(currentMonth());
-  const { adjustBalance, updateAccount } = useStore.getState();
+  const { adjustBalance, updateAccount, setAssigned } = useStore.getState();
   const changedBalance = (r: BalanceRow) => r.balance !== null && r.balance !== r.current;
   const changedLimit = (r: BalanceRow) => r.limit !== undefined && r.limit !== r.account.creditLimit;
   const changes = list.rows.filter((r) => changedBalance(r) || changedLimit(r));
@@ -47,9 +48,25 @@ export default function BalancesScreen() {
   const diff = (r: BalanceRow) => (changedBalance(r) ? r.balance! - r.current : 0);
   const cashChange = list.rows.filter((r) => ACCOUNT_TYPE_INFO[r.account.type].onBudget && !ACCOUNT_TYPE_INFO[r.account.type].credit).reduce((s, r) => s + diff(r), 0);
   const debtChange = -list.rows.filter((r) => ACCOUNT_TYPE_INFO[r.account.type].credit).reduce((s, r) => s + diff(r), 0);
+
+  // Cards: what each will owe against what its payment category has set aside. Debt the plan never paid for (a
+  // balance adjustment, a starting balance) leaves Available short of the bill; setting the gap aside now makes it
+  // match, so paying the card later empties it exactly.
+  const covers = list.rows
+    .filter((r) => ACCOUNT_TYPE_INFO[r.account.type].credit && r.balance !== null)
+    .map((r) => {
+      const pay = data.categories.find((c) => c.linkedAccountId === r.account.id);
+      const cm = pay ? categoryMonth(mb, pay.id) : undefined;
+      return { pay, assigned: cm?.assigned ?? 0, gap: pay && cm ? Math.max(Math.max(-r.balance!, 0) - Math.max(cm.available, 0), 0) : 0 };
+    })
+    .filter((c) => c.pay && c.gap > 0);
+  const coverTotal = covers.reduce((s, c) => s + c.gap, 0);
+  const [cover, setCover] = useState(true);
+  const covering = cover && coverTotal > 0;
+
   const rtaBefore = mb.readyToAssign;
-  const rtaAfter = rtaBefore + cashChange;
-  const short = rtaAfter < 0 && cashChange < 0;
+  const rtaAfter = rtaBefore + cashChange - (covering ? coverTotal : 0);
+  const short = rtaAfter < 0 && rtaAfter < rtaBefore;
 
   const note = (r: BalanceRow) => {
     if (r.balance === null) return undefined;
@@ -66,6 +83,7 @@ export default function BalancesScreen() {
       if (changedLimit(r)) updateAccount(r.account.id, { creditLimit: r.limit });
       if (changedBalance(r)) adjustBalance(r.account.id, r.balance!);
     }
+    if (covering) for (const c of covers) setAssigned(currentMonth(), c.pay!.id, c.assigned + c.gap);
     haptic('success');
     // Short of money now: straight to Plan, where it's fixed by taking money back from categories.
     if (short) router.dismissTo('/plan');
@@ -73,9 +91,25 @@ export default function BalancesScreen() {
   };
   const freshStart = () => router.replace('/fresh-start');
 
-  const summary = changes.length > 0 && (cashChange !== 0 || debtChange !== 0) && (
-    <Card style={{ gap: 6, paddingVertical: 12, marginBottom: 10 }}>
-      {cashChange !== 0 && (
+  const summary = ((changes.length > 0 && (cashChange !== 0 || debtChange !== 0)) || coverTotal > 0) && (
+    <Card style={{ gap: 8, paddingVertical: 12, marginBottom: 10 }}>
+      {coverTotal > 0 && (
+        <Tap
+          onPress={() => setCover(!cover)}
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: cover }}
+          style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: colors.border }}
+        >
+          <Ionicons name={cover ? 'checkbox' : 'square-outline'} size={22} color={cover ? colors.accent : colors.muted} />
+          <View style={{ flex: 1 }}>
+            <Txt variant="strong">Set aside {formatMoney(coverTotal)} for your cards</Txt>
+            <Txt variant="caption" tone="muted">
+              So each card’s Available in Plan matches what you owe, ready for the bill.
+            </Txt>
+          </View>
+        </Tap>
+      )}
+      {rtaAfter !== rtaBefore && (
         <Row style={{ justifyContent: 'space-between' }}>
           <Txt tone="muted">Ready to Assign</Txt>
           <Txt variant="strong" style={{ fontVariant: ['tabular-nums'] }}>
@@ -119,7 +153,11 @@ export default function BalancesScreen() {
       footer={
         <View>
           {summary}
-          <Button title={!changes.length ? 'Everything matches' : `Save ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}`} disabled={!changes.length || !list.valid} onPress={save} />
+          <Button
+            title={changes.length ? `Save ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}` : covering ? `Set aside ${formatMoney(coverTotal)}` : 'Everything matches'}
+            disabled={(!changes.length && !covering) || !list.valid}
+            onPress={save}
+          />
         </View>
       }
     >

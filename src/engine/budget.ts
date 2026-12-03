@@ -78,9 +78,13 @@ export function computeBudget(data: BudgetData, through?: MonthKey): BudgetResul
 
   let first = monthOf(data.createdAt);
   let last = through && through > currentMonth() ? through : currentMonth();
+  // What each card owes now, so its payment category can show how much of it is set aside.
+  const thisMonth = currentMonth();
+  const owedByCard = new Map<string, Milli>();
 
   for (const tx of data.transactions) {
     const acct = accounts.get(tx.accountId);
+    if (acct && isCreditType(acct.type)) owedByCard.set(acct.id, (owedByCard.get(acct.id) ?? 0) - tx.amount);
     if (!acct || !acct.onBudget) continue;
     const m = monthOf(tx.date);
     if (m < first) first = m;
@@ -207,14 +211,30 @@ export function computeBudget(data: BudgetData, through?: MonthKey): BudgetResul
       const assigned = assignedRow[c.id] ?? 0;
       const activity = (paymentMove[c.linkedAccountId!] ?? 0) + (payments[m]?.[c.id] ?? 0);
       const available = carry + assigned + activity;
-      finish(c, {
+      const cm: CategoryMonth = {
         carryover: carry,
         assigned,
         activity,
         available,
         cashOverspent: available < 0 ? -available : 0,
         creditOverspent: 0,
-      });
+      };
+      // This month, without a target of its own: how much of what the card owes is set aside, like a target to
+      // "cover the balance". Debt the plan never paid for (a starting balance, a balance adjustment) shows here as
+      // money still to set aside, so Available can be brought to match the card before paying it.
+      const owed = Math.max(owedByCard.get(c.linkedAccountId!) ?? 0, 0);
+      if (!c.target && m === thisMonth && owed > 0) {
+        const gap = Math.max(owed - Math.max(available, 0), 0);
+        cm.target = {
+          neededThisMonth: gap,
+          underfunded: gap,
+          progress: Math.min(Math.max(available, 0) / owed, 1),
+          funded: gap === 0,
+          label: gap ? `${formatMoney(gap)} more to cover the balance` : 'Covers the full balance',
+        };
+        if (!c.hidden) underfunded += gap;
+      }
+      finish(c, cm);
     }
 
     cumIncome += income[m] ?? 0;

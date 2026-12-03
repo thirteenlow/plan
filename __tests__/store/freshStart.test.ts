@@ -82,6 +82,30 @@ describe('fresh start', () => {
     expect(mb.readyToAssign).toBe($(2500));
     expect(categoryMonth(mb, 'visaPay').available).toBe(0);
     expect(mb.overspentCount).toBe(0);
+    // Plan says how much more the card's bill needs.
+    expect(categoryMonth(mb, 'visaPay').target).toMatchObject({ underfunded: $(1200), funded: false });
+  });
+  it('can set the card debt aside from the cash, so Available matches what is owed', () => {
+    load();
+    const id = useStore.getState().freshStart({ checking: $(2500), visa: -$(1200) }, { coverCards: true })!;
+    const mb = getMonth(computeBudget(useStore.getState().budgets[id], currentMonth()), currentMonth());
+    expect(mb.readyToAssign).toBe($(1300));
+    expect(categoryMonth(mb, 'visaPay').available).toBe($(1200));
+    expect(categoryMonth(mb, 'visaPay').target).toMatchObject({ underfunded: 0, funded: true });
+  });
+});
+
+describe('card payment Available after a balance adjustment', () => {
+  it('falls short of the debt until the gap is set aside', () => {
+    const d = load();
+    useStore.getState().adjustBalance('visa', -$(1200));
+    const month = () => getMonth(computeBudget(useStore.getState().budgets[d.id], currentMonth()), currentMonth());
+    const pay = categoryMonth(month(), 'visaPay');
+    const gap = $(1200) - Math.max(pay.available, 0);
+    expect(pay.target!.underfunded).toBe(gap);
+    useStore.getState().setAssigned(currentMonth(), 'visaPay', pay.assigned + gap);
+    expect(categoryMonth(month(), 'visaPay').available).toBe($(1200));
+    expect(categoryMonth(month(), 'visaPay').target!.funded).toBe(true);
   });
 });
 

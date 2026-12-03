@@ -1,14 +1,15 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
 import { View } from 'react-native';
 import { BalanceList, useBalanceList, type BalanceRow } from '@/components/BalanceList';
 import { Screen } from '@/components/Screen';
-import { Button, Card, confirm, haptic, notify, Row, Txt } from '@/components/ui';
+import { Button, Card, confirm, haptic, notify, Row, Tap, Txt } from '@/components/ui';
 import { useActiveBudget, useStore } from '@/store/store';
 import { useTheme } from '@/theme';
 import { shortDate, today } from '@/utils/date';
 import { ACCOUNT_TYPE_INFO } from '@/utils/icons';
+import { formatMoney } from '@/utils/money';
 
 const KEPT = ['Accounts', 'Categories and groups', 'Targets', 'Payees', 'Scheduled transactions', 'Auto-log and settings'];
 const CLEARED = ['Transactions', 'Assigned amounts', 'Reports and history (they stay in the old budget)'];
@@ -23,6 +24,10 @@ export default function FreshStartScreen() {
   const { colors } = useTheme();
   const list = useBalanceList();
   const oldName = `${data.name} (until ${shortDate(today())})`;
+  // Card debt set aside from the cash, so each card's Available matches what's owed from day one.
+  const cardDebt = list.rows.filter((r) => ACCOUNT_TYPE_INFO[r.account.type].credit).reduce((s, r) => s + Math.max(-(r.balance ?? 0), 0), 0);
+  const cash = list.rows.filter((r) => ACCOUNT_TYPE_INFO[r.account.type].onBudget && !ACCOUNT_TYPE_INFO[r.account.type].credit).reduce((s, r) => s + (r.balance ?? 0), 0);
+  const [coverCards, setCoverCards] = useState(true);
 
   const note = (r: BalanceRow) => {
     const info = ACCOUNT_TYPE_INFO[r.account.type];
@@ -40,7 +45,7 @@ export default function FreshStartScreen() {
     const { updateAccount, freshStart } = useStore.getState();
     // Card limits first, so the new budget has them too.
     for (const r of list.rows) if (r.limit !== undefined && r.limit !== r.account.creditLimit) updateAccount(r.account.id, { creditLimit: r.limit });
-    const id = freshStart(Object.fromEntries(list.rows.map((r) => [r.account.id, r.balance ?? 0])));
+    const id = freshStart(Object.fromEntries(list.rows.map((r) => [r.account.id, r.balance ?? 0])), { coverCards: coverCards && cardDebt > 0 });
     if (!id) return notify('Couldn’t start fresh', 'Please check the balances and try again.');
     haptic('success');
     router.dismissTo('/plan');
@@ -80,6 +85,26 @@ export default function FreshStartScreen() {
         Filled in with what Plan has now. Change any that don’t match your bank.
       </Txt>
       <BalanceList list={list} note={note} />
+
+      {cardDebt > 0 && (
+        <Card style={{ marginTop: 18, gap: 10 }}>
+          <Tap onPress={() => setCoverCards(!coverCards)} accessibilityRole="checkbox" accessibilityState={{ checked: coverCards }} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+            <Ionicons name={coverCards ? 'checkbox' : 'square-outline'} size={22} color={coverCards ? colors.accent : colors.muted} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Txt variant="strong">Set aside {formatMoney(cardDebt)} for your cards</Txt>
+              <Txt variant="caption" tone="muted">
+                From your cash, so each card’s Available in Plan matches what you owe, ready for the bill.
+              </Txt>
+            </View>
+          </Tap>
+          <Row style={{ justifyContent: 'space-between' }}>
+            <Txt tone="muted">Ready to Assign to start</Txt>
+            <Txt variant="strong" tone={cash - (coverCards ? cardDebt : 0) < 0 ? 'danger' : 'positive'} style={{ fontVariant: ['tabular-nums'] }}>
+              {formatMoney(cash - (coverCards ? cardDebt : 0))}
+            </Txt>
+          </Row>
+        </Card>
+      )}
     </Screen>
   );
 }
