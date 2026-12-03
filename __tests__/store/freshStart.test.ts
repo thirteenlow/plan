@@ -1,6 +1,6 @@
 import { draftFor, readDraft } from '@/components/BalanceEntry';
 import { computeBudget, getMonth, categoryMonth } from '@/engine/budget';
-import { accountBalances } from '@/engine/accounts';
+import { accountBalances, lastCheckIn } from '@/engine/accounts';
 import { useStore } from '@/store/store';
 import { RTA } from '@/store/types';
 import { currentMonth } from '@/utils/date';
@@ -82,5 +82,17 @@ describe('fresh start', () => {
     expect(mb.readyToAssign).toBe($(2500));
     expect(categoryMonth(mb, 'visaPay').available).toBe(0);
     expect(mb.overspentCount).toBe(0);
+  });
+});
+
+describe('last check-in (for "Welcome back")', () => {
+  it('is the newest transaction the user logged or approved', () => {
+    const d = makeBudget();
+    expect(lastCheckIn(d)).toBeNull();
+    spend(d, 'groceries', 10, '2026-08-12');
+    // Entered by themselves (repeating, auto-logged) and adjustments don't count.
+    d.transactions.push({ id: 's1', accountId: 'checking', date: '2026-11-01', amount: -$(15), payeeId: null, categoryId: 'rent', cleared: 'uncleared', approved: false });
+    d.transactions.push({ id: 'a1', accountId: 'checking', date: '2026-11-02', amount: -$(5), payeeId: null, categoryId: RTA, cleared: 'cleared', approved: true, memo: 'Balance adjusted' });
+    expect(lastCheckIn(d)).toBe('2026-08-12');
   });
 });

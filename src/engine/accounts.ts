@@ -1,6 +1,6 @@
 import { daysBetween } from '@/utils/date';
 import { isCreditType } from '@/utils/icons';
-import { RTA, type BudgetData, type Milli } from '@/store/types';
+import { RTA, type BudgetData, type ISODate, type Milli } from '@/store/types';
 
 export interface AccountBalance {
   cleared: Milli;
@@ -62,4 +62,21 @@ export function ageOfMoney(data: BudgetData): number | null {
   if (ages.length === 0) return null;
   const recent = ages.slice(-10);
   return Math.max(0, Math.round(recent.reduce((s, a) => s + a, 0) / recent.length));
+}
+
+/** How long since someone last went through their money, before a catch-up is better done as a fresh start. */
+export const AWAY_DAYS = 30;
+
+/**
+ * The last day the user went through their money: the newest transaction they logged or approved. Repeating
+ * transactions and automatic payments enter themselves unapproved, so they don't count; neither do starting
+ * balances or balance adjustments. Null when there's nothing yet.
+ */
+export function lastCheckIn(data: BudgetData): ISODate | null {
+  let last: ISODate | null = null;
+  for (const t of data.transactions) {
+    if (!t.approved || t.isStartingBalance || t.memo === 'Balance adjusted' || t.memo === 'Entered automatically by reconciliation') continue;
+    if (!last || t.date > last) last = t.date;
+  }
+  return last;
 }
